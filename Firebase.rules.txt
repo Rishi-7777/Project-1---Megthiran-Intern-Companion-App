@@ -1,0 +1,95 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && get(
+          /databases/$(database)/documents/students/$(request.auth.uid)
+        ).data.role == 'admin';
+    }
+
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    // STUDENT PROFILES
+    match /students/{userId} {
+
+      allow create: if isOwner(userId)
+        && request.resource.data.role == 'student'
+        && request.resource.data.uid == request.auth.uid;
+
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow update: if isAdmin()
+        || (
+          isOwner(userId)
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.uid == resource.data.uid
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // TASKS
+    match /tasks/{taskId} {
+
+      // Only admins can assign tasks to interns
+      allow create: if isAdmin()
+        && request.resource.data.userId is string;
+
+      allow read: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+        );
+
+      // Students can only change their task completion status
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['completed', 'updatedAt'])
+          && request.resource.data.completed is bool
+        );
+
+      // Only admins can delete tasks
+      allow delete: if isAdmin();
+    }
+
+    // LEARNING PROGRESS
+    match /learningProgress/{userId} {
+
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create, update: if isOwner(userId);
+
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // ATTENDANCE
+    match /attendance/{attendanceId} {
+
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid;
+
+      allow read: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+        );
+
+      allow update, delete: if isAdmin();
+    }
+  }
+}
